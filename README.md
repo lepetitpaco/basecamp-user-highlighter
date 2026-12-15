@@ -42,7 +42,7 @@ scripts/package.sh       # packages/basecamp-user-highlighter-{chrome,firefox}.z
 - Chrome: `chrome://extensions` → Developer mode → "Load unpacked" → this folder.
 - Firefox (140+): `about:debugging#/runtime/this-firefox` → "Load Temporary Add-on" → `manifest.json` (after `scripts/use.sh firefox`). Then allow the extension on Basecamp: the popup offers a button.
 - Store texts: [`store/CHROME.md`](store/CHROME.md) and [`store/FIREFOX.md`](store/FIREFOX.md). Website: `site/`, published by `.github/workflows/pages.yml`.
-- Release: bump the version in the three manifests and `CHANGELOG.md`, merge, then push a tag `v1.2.3`. `.github/workflows/release.yml` makes the GitHub release with both zips and sends them to Firefox Add-ons and the Chrome Web Store (each store skipped while its secrets are missing, listed at the top of the workflow).
+- Release: bump the version in the three manifests and `CHANGELOG.md`, merge, then push a tag `v1.2.3`. `.github/workflows/release.yml` makes the GitHub release with both zips and sends them to Firefox Add-ons and the Chrome Web Store (each store skipped while its secrets are missing). Setup and step by step: [`PUBLISHING.md`](PUBLISHING.md).
 - `store/render.sh` renders the icons from `store/icon.svg` and the store visuals from the real screenshots of `store/captures` (Basecamp's sample project, taken by hand: logging in can't be scripted).
 
 ## License
