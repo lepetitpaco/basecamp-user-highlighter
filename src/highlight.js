@@ -9,7 +9,8 @@
   if (globalThis.bhHighlightLoaded) return;
   globalThis.bhHighlightLoaded = true;
 
-  const TASK = 'article.kanban-card__wrap, li.todo, li.assignment';
+  // Class only, no tag: Basecamp turned the card wrapper from <article> into <div> (Dec. 2026)
+  const TASK = '.kanban-card__wrap, li.todo, li.assignment';
   const AVATAR = '[data-avatar-for-person-id]';
   const ASSIGNEE_AVATAR = `.kanban-card__assignee ${AVATAR}, .task-details__assignee ${AVATAR}`;
   const HIGHLIGHT = 'bh-highlight';
@@ -21,8 +22,8 @@
   const STYLE = `
     /* The tint goes under the content, so text and avatars keep their contrast */
     .${HIGHLIGHT} { position: relative; border-radius: 4px; }
-    li.${HIGHLIGHT}, article.${HIGHLIGHT} > .kanban-card { background-image: var(--bh-fill) !important; }
-    html.${BORDER_ONLY} li.${HIGHLIGHT}, html.${BORDER_ONLY} article.${HIGHLIGHT} > .kanban-card { background-image: none !important; }
+    li.${HIGHLIGHT}, .kanban-card__wrap.${HIGHLIGHT} > .kanban-card { background-image: var(--bh-fill) !important; }
+    html.${BORDER_ONLY} li.${HIGHLIGHT}, html.${BORDER_ONLY} .kanban-card__wrap.${HIGHLIGHT} > .kanban-card { background-image: none !important; }
     /* A ring cut out of a gradient: a card shared by two people shows both colors */
     .${HIGHLIGHT}::after {
       content: '';
