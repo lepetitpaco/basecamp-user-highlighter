@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.3
+
+- Fixed: cards were no longer highlighted after a Basecamp update (card wrapper changed from `<article>` to `<div>`).
+- Fixed: on Firefox, the color palette made the popup oversized (#5).
+- Fixed: the popup no longer breaks where the permissions API is missing (#4).
+
 ## 1.1.2
 
 - Interface, website and store listings in English.
