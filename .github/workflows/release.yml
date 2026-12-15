@@ -1,0 +1,130 @@
+# Pushing a tag v1.2.3 packages the extension, makes the GitHub release with both zips,
+# then sends each zip to its store. A store whose secrets are missing is skipped, not failed.
+#
+# Secrets (Settings > Secrets and variables > Actions):
+#   AMO_JWT_ISSUER, AMO_JWT_SECRET    Firefox Add-ons API key (addons.mozilla.org/developers/addon/api/key/)
+#   CWS_SERVICE_ACCOUNT_KEY            JSON key of the Google service account added to the Chrome Web Store dashboard
+#   CWS_PUBLISHER_ID, CWS_EXTENSION_ID Chrome Web Store publisher and item IDs
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # A store refuses a version it already has: catch a forgotten bump here, not after the upload
+      - name: Tag matches the manifests and the changelog
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for manifest in manifest.json manifest-chrome.json manifest-firefox.json; do
+            found="$(jq -r .version "$manifest")"
+            if [ "$found" != "$version" ]; then
+              echo "::error file=$manifest::version $found, tag $GITHUB_REF_NAME"
+              exit 1
+            fi
+          done
+          grep -qx "## $version" CHANGELOG.md || { echo "::error file=CHANGELOG.md::no '## $version' section"; exit 1; }
+
+      - run: scripts/package.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: packages/*.zip
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # The changelog section of this version, without its title
+          awk -v title="## $version" '$0 == title { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" packages/*.zip --title "Basecamp User Highlighter $version" --notes-file notes.md
+
+  firefox:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+
+      # Listed channel: AMO reviews the version, then Firefox updates its users by itself.
+      # --approval-timeout 0: don't wait for the review.
+      - name: Send to Firefox Add-ons
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
+            echo "::notice::AMO_JWT_ISSUER / AMO_JWT_SECRET not set: Firefox skipped"
+            exit 0
+          fi
+          mkdir firefox
+          unzip -q basecamp-user-highlighter-firefox.zip -d firefox
+          npx --yes web-ext@8 sign --source-dir firefox --artifacts-dir web-ext-artifacts \
+            --channel listed --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET" --approval-timeout 0
+
+  chrome:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+
+      # Chrome Web Store API v2. The first version of an item can only be sent by hand from the dashboard.
+      # Publish sends the version to review; Chrome updates its users once it is approved.
+      - name: Send to Chrome Web Store
+        env:
+          CWS_SERVICE_ACCOUNT_KEY: ${{ secrets.CWS_SERVICE_ACCOUNT_KEY }}
+          CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+          CWS_EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+        run: |
+          if [ -z "$CWS_SERVICE_ACCOUNT_KEY" ] || [ -z "$CWS_PUBLISHER_ID" ] || [ -z "$CWS_EXTENSION_ID" ]; then
+            echo "::notice::CWS_* secrets not set: Chrome skipped"
+            exit 0
+          fi
+          set -euo pipefail
+
+          # Access token from the service account key: a signed JWT, exchanged at Google's token endpoint
+          b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+          key="$RUNNER_TEMP/key.pem"
+          trap 'rm -f "$key"' EXIT
+          jq -r .private_key <<< "$CWS_SERVICE_ACCOUNT_KEY" > "$key"
+          now="$(date +%s)"
+          header="$(printf '%s' '{"alg":"RS256","typ":"JWT"}' | b64url)"
+          claims="$(jq -cn --arg iss "$(jq -r .client_email <<< "$CWS_SERVICE_ACCOUNT_KEY")" --argjson now "$now" \
+            '{iss: $iss, scope: "https://www.googleapis.com/auth/chromewebstore", aud: "https://oauth2.googleapis.com/token", iat: $now, exp: ($now + 600)}' | b64url)"
+          signature="$(printf '%s.%s' "$header" "$claims" | openssl dgst -sha256 -sign "$key" | b64url)"
+          token="$(curl -fsS https://oauth2.googleapis.com/token \
+            --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer \
+            --data-urlencode "assertion=$header.$claims.$signature" | jq -r .access_token)"
+          echo "::add-mask::$token"
+
+          item="publishers/$CWS_PUBLISHER_ID/items/$CWS_EXTENSION_ID"
+          upload="$(curl -fsS -X POST -H "Authorization: Bearer $token" -T basecamp-user-highlighter-chrome.zip \
+            "https://chromewebstore.googleapis.com/upload/v2/$item:upload")"
+          echo "$upload" | jq .
+          state="$(jq -r '.uploadState // empty' <<< "$upload")"
+          if [ "$state" = "FAILED" ]; then
+            echo "::error::Chrome Web Store refused the zip"
+            exit 1
+          fi
+          # Still being processed: give it time; publish fails loudly if it isn't ready
+          if [ "$state" = "IN_PROGRESS" ]; then sleep 60; fi
+
+          curl -fsS -X POST -H "Authorization: Bearer $token" -H 'Content-Type: application/json' -d '{}' \
+            "https://chromewebstore.googleapis.com/v2/$item:publish" | jq .
